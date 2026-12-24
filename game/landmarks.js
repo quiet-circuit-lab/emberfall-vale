@@ -192,7 +192,7 @@ EV.buildLighthouse = function (scene) {
   lampRoom.position.y = 49; g.add(lampRoom);
   const cap = new THREE.Mesh(new THREE.ConeGeometry(4.6, 5, 10), MAT.roofSlate);
   cap.position.y = 54; cap.castShadow = true; g.add(cap);
-  const beamMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.16, depthWrite: false });
+  const beamMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, transparent: true, opacity: 0.07, depthWrite: false });
   const beams = new THREE.Group(); beams.position.y = 49;
   for (const dir of [1, -1]) {
     const beam = new THREE.Mesh(new THREE.ConeGeometry(13, 150, 12, 1, true), beamMat);
@@ -315,21 +315,82 @@ EV.buildCrystals = function (scene) {
 };
 
 // Mooncap mushrooms for the herb errand: glowing caps in the grove.
+// Round-2 polish: caps truly glow (strong emissive + additive halo), pale
+// spots, mossy ground discs, mini non-collectible clusters and drifting
+// spore motes so the grove reads as a magical clearing, not flat grass.
 EV.buildMooncaps = function (scene) {
   const rng = EV.makeRng(2024);
+  const spotRng = EV.makeRng(4242);   // spots must not shift quest layout
   EV.mooncaps = [];
+  const capMat = new THREE.MeshPhongMaterial({
+    color: 0xbdf1ff, emissive: 0x3fa8c9, emissiveIntensity: 1.15, shininess: 60 });
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0x7fd8f2, transparent: true, opacity: 0.07,
+    blending: THREE.AdditiveBlending, depthWrite: false });
+  const mossMat = new THREE.MeshLambertMaterial({ color: 0x4d8f68 });
+  const spotMat = new THREE.MeshBasicMaterial({ color: 0xeafcff });
+  const makeCap = (r) => {
+    const g = new THREE.Group();
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.24, r * 0.38, r * 1.15, 8), MAT.white);
+    stem.position.y = r * 0.57; g.add(stem);
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 14, 9, 0, Math.PI * 2, 0, Math.PI / 2), capMat);
+    cap.position.y = r * 1.1; cap.castShadow = true; g.add(cap);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(r * 1.32, 12, 9), haloMat);
+    halo.position.y = r * 1.25; g.add(halo);
+    for (let s = 0; s < 5; s++) {           // pale spots on the cap dome
+      const a = spotRng() * Math.PI * 2, e = 0.35 + spotRng() * 0.75;
+      const spot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.13, 6, 5), spotMat);
+      spot.position.set(Math.cos(a) * Math.sin(e) * r, r * 1.1 + Math.cos(e) * r,
+        Math.sin(a) * Math.sin(e) * r);
+      g.add(spot);
+    }
+    return g;
+  };
   for (let i = 0; i < 9; i++) {
     const x = -470 + (rng() - 0.5) * 130, z = -190 + (rng() - 0.5) * 130;
     const h = EV.heightAt(x, z);
-    const g = new THREE.Group(); g.position.set(x, h, z);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 2.4, 8), MAT.white);
-    stem.position.y = 1.2; g.add(stem);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(2.1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshPhongMaterial({ color: 0x9fe8ff, emissive: 0x2b7d99 }));
-    cap.position.y = 2.3; cap.castShadow = true; g.add(cap);
+    const moss = new THREE.Mesh(new THREE.CircleGeometry(5.0, 18), mossMat);
+    moss.rotation.x = -Math.PI / 2; moss.position.set(x, h + 0.06, z);
+    moss.receiveShadow = true; scene.add(moss);
+    const g = makeCap(2.1); g.position.set(x, h, z);
     scene.add(g);
     EV.mooncaps.push({ mesh: g, x, z, taken: false });
   }
+  // Decorative mini clusters fill the clearing (separate rng: quest layout
+  // above stays byte-identical).
+  const deco = EV.makeRng(777);
+  for (let i = 0; i < 26; i++) {
+    const x = -470 + (deco() - 0.5) * 190, z = -190 + (deco() - 0.5) * 190;
+    const g = makeCap(0.7 + deco() * 0.9);
+    g.position.set(x, EV.heightAt(x, z), z);
+    scene.add(g);
+  }
+  // Drifting spore motes over the grove.
+  const N = 220, pos = new Float32Array(N * 3), base = [];
+  for (let i = 0; i < N; i++) {
+    const x = -470 + (deco() - 0.5) * 200, z = -190 + (deco() - 0.5) * 200;
+    const y = EV.heightAt(x, z) + 1 + deco() * 7;
+    base.push([x, y, z, deco() * Math.PI * 2]);
+    pos.set([x, y, z], i * 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const spores = new THREE.Points(geo, new THREE.PointsMaterial({
+    color: 0xaee9ff, size: 0.45, transparent: true, opacity: 0.6,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  scene.add(spores);
+  EV.animated.push({ update(t) {
+    const p = geo.attributes.position;
+    for (let i = 0; i < N; i++) {
+      const b = base[i];
+      p.setXYZ(i, b[0] + Math.sin(t * 0.5 + b[3]) * 1.6,
+        b[1] + Math.sin(t * 0.9 + b[3] * 2) * 0.8,
+        b[2] + Math.cos(t * 0.4 + b[3]) * 1.6);
+    }
+    p.needsUpdate = true;
+    haloMat.opacity = 0.06 + Math.sin(t * 2.1) * 0.02;   // gentle breathing glow
+  } });
 };
 
 // Golden rings for the Ridge Run errand.
